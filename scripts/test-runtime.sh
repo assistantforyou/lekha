@@ -2,7 +2,7 @@
 set -e
 
 URL="http://localhost:3000/api/dev/chat"
-SECRET="185cd47094c024f97b846e7d73b4d16f"
+SECRET="${DEV_CHAT_SECRET:?DEV_CHAT_SECRET is not set — export it, or add it to .env.local and source that first}"
 
 declare -i pass=0 fail=0
 
