@@ -1,8 +1,9 @@
 const CHAT_URL = "http://localhost:3000/api/dev/chat";
-const SECRET = process.env.DEV_CHAT_SECRET;
-if (!SECRET) {
-  throw new Error("DEV_CHAT_SECRET is not set — export it, or load .env.local before running");
-}
+const SECRET: string =
+  process.env.DEV_CHAT_SECRET ||
+  (() => {
+    throw new Error("DEV_CHAT_SECRET is not set — export it, or load .env.local before running");
+  })();
 
 let pass = 0;
 let fail = 0;
