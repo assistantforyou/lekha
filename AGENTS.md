@@ -13,7 +13,7 @@ A personal AI assistant living in LINE. **Self-serve access** via Stripe subscri
 | LLM | Vercel AI SDK v6 (`ai` 6.0.193) + `@ai-sdk/google` 3.0.80 |
 | Chat model | `gemini-2.5-flash` (full Flash, paid tier preferred; free tier via `GEMINI_API_KEY_FREE`) |
 | Extractor model | `gemini-2.5-flash-lite` (background extraction/summarization) |
-| Embeddings | Gemini `text-embedding-004` (768 dims) |
+| Embeddings | Gemini `gemini-embedding-001` (truncated to 768 dims) |
 | Memory / queues | Upstash Redis (Vercel Marketplace → `KV_*`; direct → `UPSTASH_REDIS_REST_*`) |
 | Vector search | Upstash Vector — archive semantic search (substring fallback when unset) |
 | Scheduled jobs | Upstash QStash (one-shot reminders, deferred emails, recurring schedules, cron sweep) |
@@ -38,157 +38,27 @@ npx vercel deploy --prod --yes   # ship
 npx vercel logs --no-follow --since 1h --no-branch --expand   # recent prod logs with full output
 ```
 
-## Project layout
+## Where things live
 
-```
-app/
-├── api/
-│   ├── line/webhook/route.ts               # main entrypoint: verify → parse → dispatch
-│   ├── dev/chat/route.ts                   # bearer-protected testing endpoint — bypass LINE/allowlist/rate-limit
-│   ├── oauth/google/callback/route.ts      # Google OAuth code exchange + auto-resume pending actions
-│   ├── auth/line/{start,callback}/         # LINE Login web OAuth for signup
-│   ├── auth/line/dashboard-{start,callback}/route.ts  # dashboard session auth via LINE Login
-│   ├── reminders/{fire,relay}/route.ts     # QStash callbacks for one-shot/recurring reminders
-│   ├── scheduled-email/fire/route.ts       # QStash callback for deferred email sends
-│   ├── cron/sweep/route.ts                 # legacy QStash callback — forwards to runSweepForUser
-│   ├── cron/sweep/fire/route.ts            # current QStash callback for master sweep + typed one-shots
-│   ├── webhooks/stripe/route.ts            # Stripe checkout/subscription webhooks
-│   ├── github/webhook/route.ts             # GitHub push/PR/issue/merge notifications
-│   ├── github/line-webhook/route.ts        # recipient registration for GitHub notifications
-│   ├── subscribe/route.ts                  # marketing email capture
-│   ├── health/route.ts                     # dependency health check
-│   ├── mastra/health/route.ts              # Mastra agent health check
-│   ├── status/route.ts                     # human-readable Gemini tier status page
-│   ├── dashboard/{me,settings,facts,connect-google,disconnect-google,test-line}/route.ts
-│   └── report/{marketing,status,user}/route.ts
-├── connect/[token]/page.tsx                # signed-token landing → Google consent
-├── dashboard/page.tsx                      # auth-guarded dashboard UI
-├── signup/                                 # marketing signup/pricing pages
-├── report/                                 # internal status report pages
-├── privacy/, terms/                        # legal pages
-├── components/marketing/, components/ui/   # React components
-└── layout.tsx, page.tsx                    # marketing landing page
-lib/
-├── env.ts                                  # zod env + redisCreds() (KV_* and UPSTASH_REDIS_REST_*)
-├── errors.ts                               # GoogleAuthRequired, RateLimited, NeedsConfirmation
-├── ratelimit.ts                            # per-user 500/hr sliding window
-├── gate.ts                                 # allowlist + admin parsing
-├── confirm.ts                              # pending action queue (atomic RPUSH)
-├── pending-runner.ts                       # executePendingAll — runs queue on YES, logs sends
-├── cron.ts                                 # QStash schedule helpers + local→UTC cron conversion
-├── proactive-schedules.ts                  # schedule one-shot deadline/pre-meeting QStash jobs
-├── sweep.ts                                # proactive sweep orchestration
-├── fast-classify.ts                        # zero-latency regex intent hint → tool registry narrowing
-├── admin-commands.ts                       # /allow /remove /users /pending /approve /deny /myid
-├── shortcuts.ts                            # declarative LLM-bypass table
-├── enrich-reply.ts                         # text + AgentHints → LineMessage
-├── webhook-postback.ts                     # postback verb dispatch
-├── format.ts                               # formatting helpers
-├── fetch.ts                                # fetch wrappers
-├── utils.ts                                # shared utilities (cn, etc.)
-├── timing.ts                               # performance span/tick helpers
-├── handlers/
-│   ├── text.ts                             # text message → runMastraAgent
-│   ├── image.ts                            # image message → vision + staging
-│   └── other-media.ts                      # video/audio/file staging + audio auto-transcription
-├── line/
-│   ├── verify.ts                           # HMAC-SHA256 signature verification
-│   ├── client.ts                           # REST client for reply/push/loading
-│   ├── types.ts                            # zod schemas for all LINE event types
-│   ├── mime.ts                             # file mime-type helpers
-│   ├── flex/                               # LINE Flex Message templates + parsePostbackData
-│   ├── finance-flex.ts                     # finance result Flex cards
-│   ├── places-flex.ts                      # places result Flex cards
-│   └── weather-flex.ts                     # weather result Flex cards
-├── llm/
-│   ├── provider.ts                         # chatModel + extractorModel + embeddingModel — swap base model here
-│   ├── prompts.ts                          # base personality + system prompt builder
-│   ├── agent.ts                            # result processing + fallback helpers (legacy runAgent path still used by evals; production uses mastra/run.ts)
-│   ├── agent-flex.ts                       # Flex Message builders from tool results
-│   ├── action-labels.ts                    # deterministic fallback action triggers
-│   ├── casual-reply.ts                     # small-talk / greeting handlers
-│   ├── extract-facts.ts                    # background fact extraction + archive summarization
-│   ├── render-drafts.ts                    # canonical verbatim draft block
-│   ├── briefing.ts                         # morning briefing: weather/tasks/reminders/calendar/news/inbox
-│   ├── evening-summary.ts                  # 9 PM evening summary
-│   ├── preread-doc.ts                      # document pre-reading helper
-│   └── health.ts                           # Gemini health/tier checks
-├── memory/
-│   ├── redis.ts                            # singleton Upstash client
-│   ├── crypto.ts                           # AES-256-GCM + HMAC + safeEqual
-│   ├── history.ts                          # rolling 35-turn history + summarization
-│   ├── facts.ts                            # structured facts blob (categorized, LRU-capped 200)
-│   ├── archive.ts                          # long-term compressed conversation chunks (200 max)
-│   ├── profile.ts                          # display name + first-contact tracking
-│   ├── recent-media.ts                     # staged LINE media list (RPUSH, 10 max, TTL 30 min)
-│   ├── settings.ts                         # per-user tz/locale/loc/briefing prefs (versioned + migrations)
-│   ├── tasks.ts                            # persistent open work items
-│   ├── receipts.ts                         # receipt store (200 max, 1-year TTL, category-indexed)
-│   ├── sent-log.ts                         # audit log (last 200, 6 month TTL)
-│   ├── user-registry.ts                    # set of all known userIds for cron sweep
-│   ├── doc-cache.ts                        # Google Doc plain-text cache
-│   ├── allowlist.ts                        # private access control — Redis sets users:allowed / users:pending
-│   └── search-cache.ts                     # archive search result cache
-├── news-cache.ts                           # news result cache
-└── tools/
-    ├── index.ts                            # toolsForUser(userId) — async, declarative registry, env + OAuth + hint gated
-    ├── help.ts                             # show_help text dump
-    ├── settings.ts                         # get_my_settings + set_timezone/location/language + enable/disable prefs
-    ├── morning-briefing.ts                 # get_morning_briefing tool
-    ├── evening-summary.ts                  # get_evening_summary tool
-    ├── memory.ts                           # remember/list/update/forget/clear + archive search
-    ├── tasks.ts                            # CRUD on tasks
-    ├── reminders.ts                        # set/list/cancel/set_recurring (one-shot via publish, recurring via schedule)
-    ├── web-search.ts                       # Tavily
-    ├── contacts.ts                         # contacts_search via Google People API
-    ├── google-auth.ts                      # multi-account OAuth, encrypted tokens, scope check, atomic state
-    ├── google-accounts.ts                  # list/connect/switch/disconnect Google accounts
-    ├── with-google.ts                      # auth/api-disabled/quota error → structured marker
-    ├── email.ts                            # draft_email + sendEmail (multi-recip, Drive + LINE attach, Gmail threading)
-    ├── gmail-inbox.ts                      # gmail_search/read/summarize_recent + draft_gmail_reply
-    ├── scheduled-email.ts                  # schedule_email/list/cancel — QStash-deferred sends
-    ├── calendar.ts                         # draft + create + list_upcoming/today/week + find_free_time
-    ├── drive.ts                            # search/list_recent/get_link/read_text/upload_recent_media
-    ├── docs.ts                             # Google Docs create/edit + Slides create
-    ├── media-ai.ts                         # transcribe/summarize_audio + ocr/summarize_image + summarize_document + summarize_video
-    ├── receipts.ts                         # scan_receipt/list_receipts/search_receipts/delete_receipt
-    ├── sent-history.ts                     # query the audit log
-    ├── export.ts                           # JSON dump of all user data
-    ├── weather.ts                          # weather — wttr.in primary, Open-Meteo fallback (both keyless)
-    ├── finance.ts                          # fx rates, stock quotes, crypto prices — keyless, ~3s timeout
-    ├── news.ts                             # news search via Tavily
-    ├── lists.ts                            # named lists (grocery, packing, custom) — Redis-backed
-    ├── places.ts                           # suggest_places — structured place cards
-    ├── render-flex.ts                      # render_flex — model-generated LINE Flex cards
-    └── staged-media.ts                     # list / clear LINE media staged for attach/upload
-mastra/
-├── index.ts                                # Mastra singleton + Upstash-backed storage
-├── agents/
-│   └── lekha-agent.ts                      # Mastra Agent definition (model, memory, tools)
-├── run.ts                                  # runMastraAgent — production orchestrator bridging into Mastra
-├── tools/
-│   ├── index.ts                            # buildLekhaTools — wraps lib/tools into Mastra tools
-│   └── wrap-ai-tool.ts                     # AI SDK v6 tool → Mastra tool adapter
-tests/
-├── allowlist.test.ts
-├── briefing-gate.test.ts
-├── confirm.test.ts
-├── cron.test.ts
-├── crypto.test.ts
-├── facts.test.ts
-├── finance.test.ts
-├── flex.test.ts
-├── history.test.ts
-├── routing.test.ts
-├── search-cache.test.ts
-└── verify.test.ts
-marketing/
-├── src/                                    # standalone Vite + React 18 marketing site
-├── public/
-├── index.html
-├── package.json
-└── vite.config.js
-```
+Read the folder for the full list. These are the entry points.
+
+| Area | Start at |
+|---|---|
+| LINE messages in | `app/api/line/webhook/route.ts` → `lib/gate.ts` (access) → `lib/handlers/{text,image,other-media}.ts` |
+| Agent run | `mastra/run.ts` (`runMastraAgent`, the production orchestrator), `mastra/agents/lekha-agent.ts` |
+| Models, prompts, timeouts | `lib/llm/provider.ts`, `lib/llm/prompts.ts` |
+| Tools | `lib/tools/*`, registered in `lib/tools/index.ts`, narrowed by `lib/fast-classify.ts` |
+| Drafts and confirmation | `lib/confirm.ts`, `lib/pending-runner.ts`, `lib/llm/render-drafts.ts` |
+| Google accounts and tokens | `lib/tools/google-auth.ts`, `lib/tools/with-google.ts` |
+| Memory (Redis, vector) | `lib/memory/*` |
+| Proactive pushes | `app/api/cron/sweep/fire/route.ts`, `lib/sweep.ts`, `lib/proactive-schedules.ts`, `lib/cron.ts` |
+| Reminders, deferred email | `app/api/reminders/*`, `app/api/scheduled-email/fire/route.ts` |
+| LINE cards and postbacks | `lib/line/flex/`, `lib/webhook-postback.ts` |
+| Commands without the LLM | `lib/shortcuts.ts`, `lib/admin-commands.ts`, `lib/settings-menu.ts` |
+| Payments | `app/api/webhooks/stripe/route.ts` |
+| Web | `app/dashboard/`, `app/signup/`, `app/report/`, `app/connect/[token]/` |
+| Tests and evals | `tests/`, `eval/README.md` |
+| Standalone marketing site | `marketing/` (its own Vite project) |
 
 ## Key architectural decisions (do NOT undo without thinking)
 
@@ -223,10 +93,10 @@ OAuth tokens AES-256-GCM with `TOKEN_ENCRYPTION_KEY` (64 hex chars). `OAUTH_STAT
 Upstash sliding window, **500/hr/user**. Paid Gemini RPM absorbs the burst; the cap exists to bound LINE push quota cost and provide an abuse circuit-breaker at 100+ user scale.
 
 ### 11. Settings injected into every system prompt
-Timezone, location, language, connected Google accounts, staged media — all live in the system prompt so the model behaves correctly without needing to call lookup tools. Settings use versioning + migration: `CURRENT_VERSION = 7` in `lib/memory/settings.ts` defines the schema. When a new schema is deployed, `applyMigrations()` runs on read and writes back once, never overriding explicit user choices tracked in `userConfigured` array.
+Timezone, location, language, connected Google accounts, staged media — all live in the system prompt so the model behaves correctly without needing to call lookup tools. Settings use versioning + migration: `CURRENT_VERSION` in `lib/memory/settings.ts` defines the schema. When a new schema is deployed, `applyMigrations()` runs on read and writes back once, never overriding explicit user choices tracked in `userConfigured` array.
 
 ### 12. Long-term memory via Upstash Vector (with substring fallback)
-Every fact-extraction cycle (every `memoryCompactAt` turns, default 10) writes a 2–4 sentence chunk summary to `archive`. The summary is also embedded via Gemini `text-embedding-004` (768 dims) and upserted to Upstash Vector with metadata `{ userId, archiveId, ts, summary }`. `search_archived_memory` embeds the query and runs a top-K similarity search filtered by `userId`. If `UPSTASH_VECTOR_REST_*` env vars aren't set, or any vector op fails, the search falls back to substring match against the Redis-stored summaries.
+Every fact-extraction cycle (every `memoryCompactAt` turns, default 10) writes a 2–4 sentence chunk summary to `archive`. The summary is also embedded via Gemini `gemini-embedding-001` (truncated to 768 dims) and upserted to Upstash Vector with metadata `{ userId, archiveId, ts, summary }`. `search_archived_memory` embeds the query and runs a top-K similarity search filtered by `userId`. If `UPSTASH_VECTOR_REST_*` env vars aren't set, or any vector op fails, the search falls back to substring match against the Redis-stored summaries.
 
 Uploaded documents and audio transcripts are indexed separately (`lib/memory/documents.ts`) so the full content remains searchable long after the ~30 min LINE staged-media window closes. Documents are indexed on first read; voice memos are transcribed and indexed automatically on arrival. `search_documents` searches across both kinds.
 
@@ -250,7 +120,7 @@ For rejected users, the bot sends a paywall Flex message with a free-trial butto
 
 **Admin commands (optional):** `/allow <id>`, `/remove <id>`, `/users`, `/pending`, `/approve <id>`, `/deny <id>`, `/promo create ...`, `/promos`, `/promo delete <code>`. Anyone can `/myid` to get their own LINE userId.
 
-### 16. Single LLM provider — Gemini 2.5 Flash, 30s timeout
+### 16. Single LLM provider — Gemini 2.5 Flash, 55s timeout
 No cascade, no fallback. The Mastra agent (`mastra/agents/lekha-agent.ts`) uses full Flash (not Flash Lite) for agentic tool use because Flash Lite blanked/panicked under the full tool registry. Paid tier RPM (1,000+) absorbs the agentic turn burst. On Gemini outage the bot returns an error — that tradeoff is intentional for a personal bot. `AGENT_TIMEOUT_MS` is 55s (in `lib/llm/provider.ts`) — long enough for multi-step tool turns without burning function time on real hangs. `maxSteps` is dynamic via `computeMaxSteps()` in `lib/llm/agent-helpers.ts` (media/multi-step → 10, focused hints → 8, default → 6, clamped [4, 12]) to cap cost/latency while still allowing multi-step turns.
 
 ### 17. Orchestrator-level error relay enforcement
@@ -291,6 +161,12 @@ LINE groups/rooms are first-class conversation targets but do not pollute the 1:
 - Group access is gated by `hasGroupAccess({ userId, groupId, gate })`, which checks: admin → `groups:allowed` → `ADMIN_GROUP_IDS` env → `users:team` Team subscription. This separates billing from feature logic.
 - Group lifecycle events (`join`, `leave`, `memberJoined`, `memberLeft`) are handled in the webhook; an admin adding the bot auto-authorises the group.
 
+### 22. Per-user audit log
+`lib/memory/audit-log.ts` records every agent turn: message, intent hint, each tool call's input and output verbatim, final reply, duration. It is written fire-and-forget from `runMastraAgent`, so a Redis failure never blocks a reply. Admins read it with `/audit <userId> [n]`. **Use it first when a user reports a bug:** it separates "the model ignored the tool" from "the tool was never in the registry".
+
+### 23. Long-term document recall
+A full extraction (`read_document`, or `summarize_document` without a specific question) is chunked, embedded and stored by `lib/memory/documents.ts` in the same vector index as the conversation archive, told apart by `kind` metadata. Older archive entries have no `kind`, so never filter on it strictly. An answer to a targeted question is not the whole document, so never index it. Without a vector index the document tools are simply not registered.
+
 ## Conventions
 
 - **No comments unless explaining a non-obvious WHY.**
@@ -327,6 +203,11 @@ Base model configuration lives in `lib/llm/provider.ts`; the Mastra Agent wires 
 
 ## Gotchas (lessons learned the hard way)
 
+- **The full tool registry makes Gemini return blank text** on focused requests. That is why `lib/fast-classify.ts` exists: don't remove it.
+- **A reference to staged media ("this", "the file") can resolve to `hint="media"`**, which hides tools without it. A hint-gated tool that can follow a staged file needs `"media"` in its `hints`, or it silently disappears.
+- **A timeout doesn't cancel the work.** `withTimeout` only stops waiting, so a retried non-idempotent action can run twice.
+- **LINE Flex colours must be hex.** `rgba()` gets a 400, the message never arrives, and only the Vercel logs show it.
+- **`sharp` is a native addon.** If receipt photos stop reaching Blob storage, look for a `sharp` error first.
 - **AI SDK v6 swallows tool exceptions** — must use structured returns for control flow.
 - **Parallel tool calls in one step race** — atomic Redis ops mandatory.
 - **Gemini paid tier** — billing must be enabled on the Google Cloud project tied to `GEMINI_API_KEY`. Free tier RPM (10–30) is too low for agentic turns; paid tier (1,000+ RPM) absorbs the burst.
@@ -344,7 +225,7 @@ Base model configuration lives in `lib/llm/provider.ts`; the Mastra Agent wires 
 - **Gemini timeout at 55s** (`AGENT_TIMEOUT_MS` in `lib/llm/provider.ts`) — long enough for multi-step tool turns while still fail-fast-ing real hangs. Most healthy requests finish in 1–3s.
 - **Pre-flight parallelization** — `checkRateLimit`, `getOrCreateProfile`, `getPending` run in parallel. `showLoading` (LINE API) is fire-and-forget. Saves ~400ms per request vs. sequential awaits.
 - **wttr.in is unreliable** — it's a personal project, goes down without warning (HTTP 500). Always have Open-Meteo as fallback. Both are keyless.
-- **Upstash Vector index must be dim 768, cosine** to match Gemini `text-embedding-004`. Mismatch surfaces as silent upsert failures.
+- **Upstash Vector index must be dim 768, cosine** to match `gemini-embedding-001` truncated with `outputDimensionality: 768`. A mismatch, or a retired embedding model, surfaces only as silent upsert failures.
 - **LINE postback `data` capped at 300 chars** — pass IDs, never full content.
 - **LINE Flex Messages require `altText`** — without it the API call fails.
 
@@ -357,9 +238,8 @@ npm test             # single run (excludes integration chat test)
 npm run test:integration  # integration chat test only
 npm run test:watch   # watch mode
 npm run test:coverage # with coverage
+npm run test:eval    # agent evals, mocked, free. Real-model suites (eval:small etc.) cost money: see eval/README.md
 ```
-
-Current test files cover: allowlist gating, briefing-fire logic, confirm/pending queue, cron schedule helpers, crypto (AES/HMAC), fact storage, finance formatting, Flex Message templates, history rolling window, prompt routing/shortcuts, archive search cache, and LINE signature verification.
 
 Redis is mocked in-memory via `vi.mock("@/lib/memory/redis", …)` where needed. `env.ts` is mocked where needed. CI runs `npm run typecheck` → `npm run build` → `npm test` with stub env values.
 
@@ -416,13 +296,7 @@ Two developers (James + Claude Code), one repo (`assistantforyou/lekha`), one Ve
 - Vercel auto-deploys on every merge to `main`
 - No force pushes to main
 
-**For a developer without a Vercel account or GitHub connector:**
-1. Clone: `git clone https://github.com/assistantforyou/lekha.git`
-2. Set git credentials using the shared PAT: `git remote set-url origin https://assistantforyou:<PAT>@github.com/assistantforyou/lekha.git`
-3. Get `.env.local` from the other developer (contains all secrets — do not commit this file)
-4. `npm install && npm run dev` to run locally (no LINE events hit localhost; use typecheck to validate changes)
-5. `npm run typecheck` before pushing — Vercel build will fail on TS errors
-6. Push: `git add -A && git commit -m "..." && git push origin main`
+**Local setup:** authenticate to GitHub with your own account (`gh auth login`), never with a token in the remote URL. Get `.env.local` with `vercel env pull` or from James, then `npm install && npm run dev`. LINE events don't reach localhost, so use the dev chat endpoint. Run `npm run typecheck` before pushing.
 
 **Shared infrastructure (coordinate before changing):**
 - Vercel env vars (owner's account only)
